@@ -1,0 +1,226 @@
+"""行为状态机：决定"此刻在做什么"。
+
+六大活物原则在这里落地：
+1. 慢一拍   —— 所有按键都进 pending 队列，延迟 120-220ms 才生效
+2. 有盲区   —— 眨眼/打哈欠时收到的按键不会被"立刻"处理
+3. 会拒绝   —— irritation >= 0.7 时按键被丢弃
+4. 有惯性   —— 状态有最短持续时间，不会一闪而过
+5. 记不清   —— 由 Memory 提供 recognition_delay
+6. 会主动   —— idle 时按泊松过程自发眨眼/张望/打哈欠
+"""
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+from enum import Enum
+
+from .memory import Memory
+from .mood import Mood
+
+
+class State(str, Enum):
+    IDLE = "idle"
+    LOOK = "look"
+    YAWN = "yawn"
+    SLEEP = "sleep"
+    HAPPY = "happy"
+    ANNOYED = "annoyed"
+    CURIOUS = "curious"
+
+
+@dataclass
+class Pending:
+    due_at: float
+    kind: str
+    payload: dict = field(default_factory=dict)
+
+
+class Behavior:
+    REJECT_THRESHOLD = 0.70
+    ANNOYED_ENTER = 0.60
+    ANNOYED_EXIT = 0.35
+    IDLE_TO_SLEEP = 45.0
+    BLINK_MEAN_GAP = 3.5
+    BLINK_MIN_GAP = 1.2
+    BLINK_MAX_GAP = 9.0
+    BLINK_CLOSE = 0.08
+    BLINK_HOLD = 0.02
+    BLINK_OPEN = 0.12
+
+    def __init__(self, rng: random.Random | None = None) -> None:
+        self.rng = rng or random.Random()
+        self.state = State.IDLE
+        self.state_until: float | None = None
+        self.pending: list[Pending] = []
+        self.last_event_at = 0.0
+        self.entry_at = 0.0
+
+        self.blink_start: float | None = None
+        self.blink_events: list[float] = []
+        self.next_blink_at = self._next_blink(0.0)
+        self.next_idle_at = 0.0 + self.rng.uniform(4.0, 9.0)
+
+        self.look_target = 0.0
+        self.log: list[dict] = []
+
+    # ---------- 输入 ----------
+
+    def on_key(self, key: str, now: float, mood: Mood, memory: Memory) -> dict:
+        """四键输入。返回本次调度摘要（便于测试与日志）。"""
+        memory.record_interaction(now)
+        was_sleeping = self.state == State.SLEEP
+        if was_sleeping:
+            self._enter(State.IDLE, now)
+        self.last_event_at = now
+
+        base = 0.12 + self.rng.uniform(0.0, 0.10)
+        recog = memory.recognition_delay(now, self.rng)
+        delay = base + recog + (0.25 if was_sleeping else 0.0)
+
+        if recog > 0:
+            gap = memory.gap_since_last(now) or 0.0
+            self._log(now, "recognition_delay", gap_s=round(gap, 2), extra=round(recog, 3))
+
+        if mood.irritation >= self.REJECT_THRESHOLD:
+            self.pending.append(Pending(now + delay, "reject", {"key": key}))
+            self._log(now, "key", key=key, queued="reject", delay=round(delay, 3))
+            return {"delay": delay, "outcome": "reject"}
+
+        self.pending.append(Pending(now + delay, "touch", {"key": key}))
+        self._log(now, "key", key=key, queued="touch", delay=round(delay, 3))
+        return {"delay": delay, "outcome": "touch"}
+
+    # ---------- 时间推进 ----------
+
+    def tick(self, now: float, dt: float, mood: Mood, memory: Memory) -> None:
+        # 1) 处理到期的 pending（慢一拍在这里兑现）
+        while self.pending and self.pending[0].due_at <= now:
+            p = self.pending.pop(0)
+            self._apply(p, now, mood, memory)
+
+        # 2) 睡眠恢复 / 进入睡眠
+        if self.state == State.SLEEP:
+            mood.sleep_restore(dt)
+        elif now - self.last_event_at > self.IDLE_TO_SLEEP:
+            self._enter(State.SLEEP, now, duration=None)
+            self._log(now, "enter_sleep", idle_s=round(now - self.last_event_at, 1))
+
+        # 3) 状态超时回 idle
+        if self.state != State.SLEEP and self.state_until is not None and now >= self.state_until:
+            self._enter(State.IDLE, now)
+
+        # 4) 自发眨眼
+        if now >= self.next_blink_at:
+            self._trigger_blink(now)
+            self.next_blink_at = self._next_blink(now)
+
+        # 5) 自发小动作
+        if self.state == State.IDLE and now >= self.next_idle_at:
+            self._idle_action(now)
+            self.next_idle_at = now + self._next_idle_gap()
+
+        # 6) 眨眼结束后清空
+        if self.blink_start is not None and now - self.blink_start > self.blink_duration():
+            self.blink_start = None
+
+    # ---------- 内部 ----------
+
+    def blink_duration(self) -> float:
+        return self.BLINK_CLOSE + self.BLINK_HOLD + self.BLINK_OPEN
+
+    def blink_progress(self, now: float) -> float:
+        """0=睁 1=闭。返回当前闭眼程度。"""
+        if self.blink_start is None:
+            return 0.0
+        t = now - self.blink_start
+        if t < 0 or t > self.blink_duration():
+            return 0.0
+        if t < self.BLINK_CLOSE:
+            p = t / self.BLINK_CLOSE
+            return p * p  # ease-in
+        t -= self.BLINK_CLOSE
+        if t < self.BLINK_HOLD:
+            return 1.0
+        t -= self.BLINK_HOLD
+        p = t / self.BLINK_OPEN
+        return 1.0 - (p * p)  # ease-out
+
+    def _trigger_blink(self, now: float) -> None:
+        if self.state == State.SLEEP:
+            return
+        self.blink_start = now
+        self.blink_events.append(now)
+        self._log(now, "blink")
+        # 20% 概率连眨两下
+        if self.rng.random() < 0.2:
+            self.next_blink_at = now + 0.28
+        else:
+            self.next_blink_at = self._next_blink(now)
+
+    def _next_blink(self, now: float) -> float:
+        g = self.rng.expovariate(1.0 / self.BLINK_MEAN_GAP)
+        return now + min(max(g, self.BLINK_MIN_GAP), self.BLINK_MAX_GAP)
+
+    def _next_idle_gap(self) -> float:
+        g = self.rng.expovariate(1.0 / 8.0)
+        return min(max(g, 3.0), 20.0)
+
+    def _idle_action(self, now: float) -> None:
+        r = self.rng.random()
+        if r < 0.45:
+            self.look_target = self.rng.choice([-1.0, -0.6, 0.6, 1.0])
+            self._enter(State.LOOK, now, duration=self.rng.uniform(1.0, 2.2))
+            self._log(now, "idle_look", target=round(self.look_target, 2))
+        elif r < 0.65:
+            self._enter(State.YAWN, now, duration=2.2)
+            self._log(now, "idle_yawn")
+        elif r < 0.85:
+            self._log(now, "idle_ear_twitch")
+        # 剩下的 15%：什么都不做（有盲区、会发呆）
+
+    def _apply(self, p: Pending, now: float, mood: Mood, memory: Memory) -> None:
+        if p.kind == "reject":
+            self._enter(State.ANNOYED, now, duration=1.4)
+            memory.rejected_count += 1
+            self._log(now, "reject", reason="irritation")
+            return
+
+        if p.kind == "touch":
+            inc = mood.on_touch(now)
+            memory.touches += 1
+            self._log(now, "touch_applied", irritation_inc=round(inc, 3),
+                      mood=mood.snapshot())
+            if mood.irritation >= self.ANNOYED_ENTER:
+                self._enter(State.ANNOYED, now, duration=1.8)
+            elif mood.closeness >= 0.5:
+                self._enter(State.HAPPY, now, duration=2.4)
+            else:
+                # 猫系默认：看你一眼，不一定凑过来
+                self.look_target = 0.0
+                self._enter(State.LOOK, now, duration=1.4)
+
+    def _enter(self, state: State, now: float, duration: float | None = None) -> None:
+        self.state = state
+        self.entry_at = now
+        self.state_until = None if duration is None else now + duration
+        self._log(now, "enter_state", state=state.value)
+
+    def _log(self, now: float, event: str, **kw) -> None:
+        entry = {"t": round(now, 4), "event": event}
+        entry.update(kw)
+        self.log.append(entry)
+        self.log = self.log[-400:]
+
+    # ---------- 查询 ----------
+
+    def recent_blink_intervals(self) -> list[float]:
+        ev = self.blink_events
+        return [round(ev[i + 1] - ev[i], 3) for i in range(len(ev) - 1)]
+
+    def snapshot(self) -> dict:
+        return {
+            "state": self.state.value,
+            "pending": len(self.pending),
+            "blinks": len(self.blink_events),
+            "look_target": self.look_target,
+        }
