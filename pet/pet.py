@@ -79,6 +79,7 @@ class Pet:
         self._perf = {"bp": 1.0, "ba": 1.0, "mf": 1.0}
         self._act_pose = None
         self._act_until = 0.0
+        self._act_start = 0.0
         self._next_act_at = -1.0   # -1 = 还没初始化，第一次 tick 时再排
         self._micro_name = None
         self._micro_until = 0.0
@@ -205,6 +206,7 @@ class Pet:
         if (self.behavior.state == State.IDLE and self._act_pose is None
                 and now >= self._next_act_at):
             self._act_pose = self.rng.choice(ACTS)
+            self._act_start = now
             self._act_until = now + self.rng.uniform(*ACT_LEN)
             self._next_act_at = now + self.rng.uniform(*ACT_GAP)
             self._pose = self._act_pose
@@ -215,8 +217,13 @@ class Pet:
             else:
                 self._pose = self._act_pose
 
-        # 微动作：偶发一次局部动作（转头 / 耳朵垂），不是持续循环
+        # 舔爪不是静态图：两帧来回混合，让舌头真的在动
         micro = 0.0
+        micro_name = None
+        if self._act_pose == "lick_paw":
+            ph = 2.0 * math.pi * (now - self._act_start) / 0.62
+            micro = (math.sin(ph) + 1.0) * 0.5 * 0.95
+            micro_name = "lick_paw_b"
         if self._next_micro_at < 0:
             self._next_micro_at = now + self.rng.uniform(*MICRO_GAP)
         _cands = STATE_MICRO.get(self._pose, ())
@@ -241,7 +248,7 @@ class Pet:
         img = self.compositor.render(
             self._pose, dt=dt, breath=breath, dx=0.0, dy=0.0, blink=blink,
             breath_amp=breath_amp, micro=micro,
-            micro_name=(self._micro_name if self._micro_name else None),
+            micro_name=(micro_name or (self._micro_name if self._micro_name else None)),
         )
         return self._apply_micro(img, now)
 
