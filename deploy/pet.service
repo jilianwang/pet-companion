@@ -5,7 +5,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/root/pet-companion
-ExecStart=/usr/bin/python3 -m pet.adapters.board_main --fps 15
+ExecStart=/usr/bin/python3 -m pet.adapters.board_main --fps 24
 Restart=on-failure
 RestartSec=3
 StandardOutput=journal

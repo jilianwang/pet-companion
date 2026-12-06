@@ -1,0 +1,146 @@
+"""姿态渲染器：7 个完整姿态 + 动作预备 + 呼吸变换 + 眨眼叠加。
+
+关键设计：
+- 姿态不是"表情"，是整套肢体语言（脸/手/尾巴/耳朵一起）
+- 姿态切换带 280ms 的"预备-过渡-回弹"曲线，不是硬切
+- 呼吸是连续正弦缩放，跟姿态无关
+"""
+from __future__ import annotations
+
+import math
+import os
+
+from PIL import Image
+
+from .warp import body_squash, breathe_warp
+
+POSE_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "assets", "poses")
+TRANS_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "assets", "trans")
+
+# 有中间帧的过渡（方向可以反着用，反向时倒序播放）
+TRANSITION_SETS = {
+    ("idle", "happy"): ("idle_happy_25", "idle_happy_50", "idle_happy_75"),
+    ("idle", "curious"): ("idle_curious_50",),
+    ("idle", "annoyed"): ("idle_annoyed_50",),
+    ("idle", "sleep"): ("idle_sleep_50",),
+    ("idle", "cuddle"): ("idle_cuddle_50",),
+}
+
+# 可独立显示的姿态
+POSES = ("idle", "curious", "happy", "annoyed", "sleep", "sleep_flat", "cuddle", "startled")
+# 叠加用的特殊帧
+OVERLAYS = ("blink",)
+
+
+class PoseRenderer:
+    def __init__(self, pose_dir: str | None = None, size: int = 240,
+                 transition_seconds: float = 0.28) -> None:
+        self.size = size
+        self.pose_dir = pose_dir or os.path.abspath(POSE_DIR)
+        self.frames: dict[str, Image.Image] = {}
+        for name in POSES + OVERLAYS:
+            path = os.path.join(self.pose_dir, f"{name}.png")
+            im = Image.open(path).convert("RGB")
+            if im.size != (size, size):
+                im = im.resize((size, size), Image.LANCZOS)
+            self.frames[name] = im
+        self.transition_seconds = transition_seconds
+        self.trans_frames: dict[tuple[str, str], list[Image.Image]] = {}
+        for key, names in TRANSITION_SETS.items():
+            frames = []
+            for n in names:
+                path = os.path.join(TRANS_DIR, f"{n}.png")
+                if not os.path.exists(path):
+                    break
+                im = Image.open(path).convert("RGB")
+                if im.size != (size, size):
+                    im = im.resize((size, size), Image.LANCZOS)
+                frames.append(im)
+            if len(frames) == len(names):
+                self.trans_frames[key] = frames
+        self.current = "idle"
+        self.target = "idle"
+        self.t = 1.0
+
+    # ---------- 过渡 ----------
+
+    # 构图差异大的切换走快速过渡，避免交叉淡化出现"双影"
+    FAST_POSES = {"sleep", "sleep_flat"}
+    FAST_SECONDS = 0.12
+
+    def _duration(self, a: str, b: str) -> float:
+        if (a, b) in self.trans_frames or (b, a) in self.trans_frames:
+            return 0.45
+        if a in self.FAST_POSES or b in self.FAST_POSES:
+            return self.FAST_SECONDS
+        return self.transition_seconds
+
+    def _advance(self, pose: str, dt: float) -> None:
+        if pose not in self.frames or pose in OVERLAYS:
+            pose = "idle"
+        if pose != self.target:
+            self._dur = self._duration(self.target, pose)
+            self.current = self.target
+            self.target = pose
+            self.t = 0.0
+        if self.t < 1.0:
+            dur = getattr(self, "_dur", self.transition_seconds)
+            step = dt / dur if dur > 0 else 1.0
+            self.t = min(1.0, self.t + step)
+
+    def _blended(self) -> tuple[Image.Image, float]:
+        """返回 (当前帧, 预备挤压系数)。"""
+        if self.t >= 1.0 or self.current == self.target:
+            return self.frames[self.target], 1.0
+        t = self.t
+
+        # 有中间帧：按序列播放
+        key = (self.current, self.target)
+        reverse = False
+        if key not in self.trans_frames and (self.target, self.current) in self.trans_frames:
+            key = (self.target, self.current)
+            reverse = True
+        mids = self.trans_frames.get(key)
+        if mids:
+            seq = [self.frames[key[0]]] + list(mids) + [self.frames[key[1]]]
+            if reverse:
+                seq = list(reversed(seq))
+            n = len(seq) - 1
+            pos = t * n
+            i = min(n - 1, int(pos))
+            u = pos - i
+            u = u * u * (3 - 2 * u)  # smoothstep
+            return Image.blend(seq[i], seq[i + 1], u), 1.0 - 0.02 * math.sin(math.pi * t)
+        # 整段过渡有一次"下压-回弹"，模拟动作预备
+        squash = 1.0 - 0.035 * math.sin(math.pi * t)
+        if t < 0.28:
+            return self.frames[self.current], squash
+        k = (t - 0.28) / 0.72
+        k = k * k * k * (k * (k * 6 - 15) + 10)  # smootherstep
+        return Image.blend(self.frames[self.current], self.frames[self.target], k), squash
+
+    # ---------- 变换 ----------
+
+    def _transform(self, img: Image.Image, breath: float, dx: float, dy: float,
+                   squash: float = 0.0, breath_amp: float = 2.6) -> Image.Image:
+        """局部形变 + 位移。不做整图缩放。"""
+        img = breathe_warp(img, breath, amplitude=breath_amp)
+        if squash > 0.01:
+            img = body_squash(img, squash)
+        if abs(dx) < 0.5 and abs(dy) < 0.5:
+            return img
+        canvas = Image.new("RGB", (self.size, self.size), (250, 250, 248))
+        canvas.paste(img, (int(round(dx)), int(round(dy))))
+        return canvas
+
+    # ---------- 主入口 ----------
+
+    def render(self, pose: str, dt: float = 0.04,
+               breath: float = 0.0, dx: float = 0.0, dy: float = 0.0,
+               blink: float = 0.0, breath_amp: float = 2.6) -> Image.Image:
+        self._advance(pose, dt)
+        img, squash_amt = self._blended()
+        if blink > 0.01 and self.target in ("idle", "curious"):
+            img = Image.blend(img, self.frames["blink"], min(0.9, blink))
+        return self._transform(img, breath, dx, dy, squash=1.0 - squash_amt,
+                               breath_amp=breath_amp)
