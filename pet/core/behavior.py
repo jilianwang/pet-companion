@@ -41,6 +41,11 @@ class Behavior:
     REJECT_THRESHOLD = 0.70
     MIN_DWELL = 1.2          # 状态最短停留（秒），防抖动
     RAPID_PRESS = 0.18       # 双击判定窗口
+    # 主动性分级（借鉴 aibo：视线 / 走近 / 蹭）
+    INITIATIVE_GAP = (20.0, 32.0)   # 每 20-32 秒判定一次
+    L2_COOLDOWN = 480.0             # 二级主动：8 分钟
+    L3_COOLDOWN = 1500.0            # 三级主动：25 分钟
+    HESITATE_CHANCE = 0.08          # 按键后迟疑的概率
     HAPPY_ENTER = 0.30
     HAPPY_EXIT = 0.24
 
@@ -73,6 +78,9 @@ class Behavior:
         self.pending: list[Pending] = []
         self.last_event_at = 0.0
         self.last_key_at: float | None = None
+        self.next_initiative_at = 0.0
+        self.last_l2_at = -1e9
+        self.last_l3_at = -1e9
         self.entry_at = 0.0
 
         self.blink_start: float | None = None
@@ -104,6 +112,10 @@ class Behavior:
         base = 0.12 + self.rng.uniform(0.0, 0.10)
         recog = memory.recognition_delay(now, self.rng)
         delay = base + recog + (0.25 if was_sleeping else 0.0)
+        # 偶尔迟疑：太即时反而像程序
+        if self.rng.random() < self.HESITATE_CHANCE:
+            delay += self.rng.uniform(1.2, 2.0)
+            self._log(now, "hesitate", extra=round(delay, 2))
 
         if recog > 0:
             gap = memory.gap_since_last(now) or 0.0
@@ -142,6 +154,11 @@ class Behavior:
                 self._log(now, "follow_up", action="cuddle")
             else:
                 self._enter(State.IDLE, now)
+
+        # 3.5) 主动性分级：视线（L1，由自发行为实现）→ 凑近（L2）→ 撒娇（L3）
+        if self.state == State.IDLE and now >= self.next_initiative_at:
+            self.next_initiative_at = now + self.rng.uniform(*self.INITIATIVE_GAP)
+            self._try_initiative(now, mood)
 
         # 4) 自发眨眼
         if now >= self.next_blink_at:
@@ -198,6 +215,25 @@ class Behavior:
     def _next_idle_gap(self) -> float:
         g = self.rng.expovariate(1.0 / 8.0)
         return min(max(g, 3.0), 20.0)
+
+    def _try_initiative(self, now: float, mood: Mood) -> None:
+        """主动找人：越亲近、越主动。冷却决定"多久能主动一次"。"""
+        # L3：撒娇（25 分钟冷却，需要较高亲密度）
+        if (now - self.last_l3_at > self.L3_COOLDOWN
+                and mood.closeness > 0.55
+                and mood.irritation < 0.4
+                and self.rng.random() < 0.12):
+            self._enter(State.CUDDLE, now, duration=2.6)
+            self.last_l3_at = now
+            self._log(now, "initiative_l3", action="cuddle")
+            return
+        # L2：好奇地凑近（8 分钟冷却）
+        if (now - self.last_l2_at > self.L2_COOLDOWN
+                and mood.irritation < 0.5
+                and self.rng.random() < 0.25):
+            self._enter(State.CURIOUS, now, duration=2.2)
+            self.last_l2_at = now
+            self._log(now, "initiative_l2", action="curious")
 
     def _idle_action(self, now: float, mood: Mood) -> None:
         """自发行为：概率随心情变化，不是固定表。"""
