@@ -21,7 +21,15 @@ from .render.warp import body_squash, head_nod, head_tilt
 MICRO_MOTION: dict = {}
 
 
-# 待命时的微动作：不换姿势，只让局部动一下
+# 每个姿态专属的微动作/微表情：不换姿势，只让局部动一下
+STATE_MICRO = {
+    "idle": ("idle_turn", "ear_down", "squint", "tail_swish", "eyes_wide", "look_side"),
+    "curious": ("curious_squint",),
+    "happy": ("happy_ear",),
+    "annoyed": ("annoyed_squint",),
+    "cuddle": ("cuddle_tilt",),
+}
+
 MICRO_EVENTS = ("idle_turn", "ear_down", "squint", "tail_swish", "eyes_wide", "look_side")
 # 权重：表情类高频，甩尾巴低频（幅度大，太频繁会显怪）
 MICRO_WEIGHTS = {"squint": 3, "look_side": 3, "idle_turn": 2, "ear_down": 2, "eyes_wide": 2, "tail_swish": 1}
@@ -205,10 +213,11 @@ class Pet:
         micro = 0.0
         if self._next_micro_at < 0:
             self._next_micro_at = now + self.rng.uniform(*MICRO_GAP)
-        if (self._pose == "idle" and self._micro_name is None
-                and now >= self._next_micro_at):
-            names = list(MICRO_EVENTS)
-            self._micro_name = self.rng.choices(names, weights=[MICRO_WEIGHTS[n] for n in names], k=1)[0]
+        _cands = STATE_MICRO.get(self._pose, ())
+        if (_cands and self._micro_name is None and now >= self._next_micro_at):
+            names = list(_cands)
+            weights = [MICRO_WEIGHTS.get(n, 2) for n in names]
+            self._micro_name = self.rng.choices(names, weights=weights, k=1)[0]
             self._micro_start = now
             self._micro_until = now + self.rng.uniform(*MICRO_LEN)
             self._next_micro_at = now + self.rng.uniform(*MICRO_GAP)
