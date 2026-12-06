@@ -106,6 +106,9 @@ class PoseRenderer:
     TRANSITION_SECONDS_BY_FRAMES = {1: 0.45, 2: 0.65, 3: 0.90}
 
     def _duration(self, a: str, b: str) -> float:
+        # 坐↔趴：素材朝向差异大，给 0.45 秒——太长会把"换了一张脸"的过程放大
+        if {a, b} == {"sleep", "sleep_flat"}:
+            return 0.45
         key = (a, b) if (a, b) in self.trans_frames else (b, a)
         if key in self.trans_frames:
             n = len(self.trans_frames[key])
