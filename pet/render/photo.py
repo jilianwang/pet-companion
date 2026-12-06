@@ -22,9 +22,11 @@ TRANSITION_SETS = {
     ("idle", "happy"): ("idle_happy_25", "idle_happy_50", "idle_happy_75"),
     ("idle", "curious"): ("idle_curious_50",),
     ("idle", "annoyed"): ("idle_annoyed_50",),
-    ("idle", "sleep"): ("idle_sleep_25", "idle_sleep_50", "idle_sleep_75"),
+    # 只用 50% 帧：25% 帧高度 214，比坐睡 197 还高，会让"坐下"先"站起来"
+    ("idle", "sleep"): ("idle_sleep_50",),
     ("idle", "cuddle"): ("idle_cuddle_50",),
-    ("sleep", "sleep_flat"): ("sleep_flat_25", "sleep_flat_50"),
+    # 只用 25% 帧：50% 帧高度 135，比趴睡 163 还扁，反向会"先压扁再起来"
+    ("sleep", "sleep_flat"): ("sleep_flat_25",),
     ("happy", "annoyed"): ("happy_annoyed_50",),
     ("happy", "curious"): ("happy_curious_50",),
     ("happy", "cuddle"): ("happy_cuddle_50",),

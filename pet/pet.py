@@ -75,7 +75,7 @@ class Pet:
         self._flat_at: float | None = None      # 何时从坐转为趴
         self._wake_stage: str | None = None     # 醒来时的中转姿态
         self._wake_at: float = 0.0
-        self._next_arbitrate = 0.0
+        self._next_arbitrate = -1.0   # -1 = 首次 tick 再排，避免一启动就切脸
         # 表演参数：每次进入状态时重新随机，同一个状态不会每次都一模一样
         self._perf = {"bp": 1.0, "ba": 1.0, "mf": 1.0}
         self._act_pose = None
@@ -165,10 +165,15 @@ class Pet:
             self._pose = self._choose_pose()
 
         # 待命时每 0.35-0.6 秒仲裁一次姿态
+        # 仲裁必须等过渡走完再切，否则 0.45 秒的过渡被 0.35 秒的仲裁打断 =
+        # 看起来就是"眼睛突然斜一下"的抽搐感
+        if self._next_arbitrate < 0:
+            self._next_arbitrate = now + self.rng.uniform(1.2, 2.6)
         if (self.behavior.state == State.IDLE and self._wake_stage is None
-                and now >= self._next_arbitrate):
+                and now >= self._next_arbitrate
+                and self.compositor.t >= 1.0):
             self._arbitrate_idle(now)
-            self._next_arbitrate = now + self.rng.uniform(0.35, 0.6)
+            self._next_arbitrate = now + self.rng.uniform(1.6, 3.2)
 
         # ⑥ 睡眠两阶段：坐 18-26 秒后趴下（随机，别掐点）
         if self.behavior.state == State.SLEEP:
@@ -216,7 +221,8 @@ class Pet:
         if self._next_micro_at < 0:
             self._next_micro_at = now + self.rng.uniform(*MICRO_GAP)
         _cands = STATE_MICRO.get(self._pose, ())
-        if (_cands and self._micro_name is None and now >= self._next_micro_at):
+        if (_cands and self._micro_name is None and now >= self._next_micro_at
+                and self.compositor.t >= 1.0):
             names = list(_cands)
             weights = [MICRO_WEIGHTS.get(n, 2) for n in names]
             self._micro_name = self.rng.choices(names, weights=weights, k=1)[0]
