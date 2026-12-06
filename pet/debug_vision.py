@@ -151,6 +151,32 @@ def record_state(pose: str, seconds: float = 6.0, fps: int = 24) -> list[Frame]:
     return frames
 
 
+def record_micro(pose: str, micro_name: str, fps: int = 24) -> list[Frame]:
+    """强制触发一个微表情/微动作，观察它的混合曲线是否平滑。"""
+    pet = Pet(clock=FakeClock(), seed=7)
+    pet._pose = pose
+    pet.behavior.tick = lambda *a, **k: None
+    pet._last_state = pet.behavior.state
+    pet._next_arbitrate = 1e9
+    pet._next_act_at = 1e9
+    pet._next_micro_at = 0.0
+    pet._micro_name = micro_name
+    pet._micro_start = 0.0
+    pet._micro_until = 0.8
+    pet.compositor.current = pose
+    pet.compositor.target = pose
+    pet.compositor.t = 1.0
+    pet.compositor._last_img = None
+    pet.compositor._frozen_img = None
+    frames: list[Frame] = []
+    prev = None
+    for i, img in enumerate(_gen(pet, fps, int(1.2 * fps), 0.0)):
+        frames.append(Frame(i, pose, *bbox(img), head_width(img),
+                            0.0 if prev is None else frame_diff(prev, img), img))
+        prev = img
+    return frames
+
+
 # ---------- 分析 ----------
 
 def analyze(frames: list[Frame], name: str) -> dict:
@@ -164,18 +190,20 @@ def analyze(frames: list[Frame], name: str) -> dict:
     # 1) 相邻帧高度突变（> 12px 且相对 >8%）
     for i in range(1, len(frames)):
         dh = abs(hs[i] - hs[i - 1])
-        if dh > 12 and dh / max(1, hs[i - 1]) > 0.08:
+        # bbox 有阈值效应（趴姿更宽/头被遮挡时会整体跳一格），
+        # 必须配合像素差一起看，否则是测量伪影
+        if dh > 12 and dh / max(1, hs[i - 1]) > 0.08 and df[i] > 4.5:
             issues.append({
                 "type": "height_jump", "frame": i,
                 "detail": f"高度 {hs[i-1]} → {hs[i]}（Δ{dh}）",
             })
         dw = abs(ws[i] - ws[i - 1])
-        if dw > 14 and dw / max(1, ws[i - 1]) > 0.08:
+        if dw > 14 and dw / max(1, ws[i - 1]) > 0.08 and df[i] > 4.5:
             issues.append({
                 "type": "width_jump", "frame": i,
                 "detail": f"宽度 {ws[i-1]} → {ws[i]}（Δ{dw}）",
             })
-        if abs(hd[i] - hd[i - 1]) > 8:
+        if abs(hd[i] - hd[i - 1]) > 8 and df[i] > 4.5:
             issues.append({
                 "type": "head_jump", "frame": i,
                 "detail": f"头宽 {hd[i-1]} → {hd[i]}",
@@ -191,14 +219,41 @@ def analyze(frames: list[Frame], name: str) -> dict:
                     "detail": f"帧差 {df[i]:.1f}（中位 {med:.1f}）",
                 })
 
-    # 3) 过渡的单向性：高度是否先升后降（"站起来"的典型形态）
-    if len(hs) > 6:
+    # 3) 回弹检测：只有"目标比起点矮"时，中途升高才算异常
+    #    （cuddle→idle 这类目标本来就更高，中途变高是正常的）
+    if len(hs) > 6 and hs[-1] < hs[0] - 3:
         peak = max(range(len(hs)), key=lambda i: hs[i])
         if peak not in (0, len(hs) - 1) and hs[peak] > hs[0] + 6:
             issues.append({
                 "type": "height_bump", "frame": peak,
-                "detail": f"高度在中间升到 {hs[peak]}，比起始 {hs[0]} 高",
+                "detail": f"目标是变矮的（{hs[0]}→{hs[-1]}），但中途升到 {hs[peak]}",
             })
+
+    # 4) 单调性：过渡期间高度应单向推进，允许 3px 噪声
+    body = hs[2:-2] if len(hs) > 8 else hs
+    if len(body) > 4:
+        direction = 1 if hs[-1] > hs[0] else -1
+        if abs(hs[-1] - hs[0]) > 6:
+            reversals = []
+            for i in range(1, len(body)):
+                step = body[i] - body[i-1]
+                if step * direction < -3:
+                    reversals.append(i + (2 if len(hs) > 8 else 0))
+            if len(reversals) >= 2:
+                issues.append({
+                    "type": "non_monotonic", "frame": reversals[0],
+                    "detail": f"高度应{'升' if direction>0 else '降'}（{hs[0]}→{hs[-1]}），"
+                              f"但有 {len(reversals)} 处反向",
+                })
+            # 回弹：最后 15% 反向
+            tail = len(hs) - max(2, int(len(hs) * 0.15))
+            if hs[-1] != hs[tail]:
+                tail_dir = (hs[-1] - hs[tail])
+                if tail_dir * direction < -4:
+                    issues.append({
+                        "type": "tail_rebound", "frame": tail,
+                        "detail": f"结尾反向：{hs[tail]} → {hs[-1]}",
+                    })
 
     return {
         "name": name,

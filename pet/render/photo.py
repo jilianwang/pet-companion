@@ -25,8 +25,8 @@ TRANSITION_SETS = {
     # 只用 50% 帧：25% 帧高度 214，比坐睡 197 还高，会让"坐下"先"站起来"
     ("idle", "sleep"): ("idle_sleep_50",),
     ("idle", "cuddle"): ("idle_cuddle_50",),
-    # 只用 25% 帧：50% 帧高度 135，比趴睡 163 还扁，反向会"先压扁再起来"
-    ("sleep", "sleep_flat"): ("sleep_flat_25",),
+    # 新趴姿与坐睡的头/耳已一致，旧中间帧不再匹配，改直接交叉淡化
+    # ("sleep", "sleep_flat"): ("sleep_flat_25",),
     ("happy", "annoyed"): ("happy_annoyed_50",),
     ("happy", "curious"): ("happy_curious_50",),
     ("happy", "cuddle"): ("happy_cuddle_50",),
@@ -110,9 +110,9 @@ class PoseRenderer:
     TRANSITION_SECONDS_BY_FRAMES = {1: 0.45, 2: 0.65, 3: 0.90}
 
     def _duration(self, a: str, b: str) -> float:
-        # 坐↔趴：素材朝向差异大，给 0.45 秒——太长会把"换了一张脸"的过程放大
-        if {a, b} == {"sleep", "sleep_flat"}:
-            return 0.45
+        # 睡眠相关的过渡都是大重心位移，0.28 秒的默认淡化会让高度一帧跳 20px+
+        if a in ("sleep", "sleep_flat") or b in ("sleep", "sleep_flat"):
+            return 0.62
         key = (a, b) if (a, b) in self.trans_frames else (b, a)
         if key in self.trans_frames:
             n = len(self.trans_frames[key])
@@ -177,10 +177,9 @@ class PoseRenderer:
             return Image.blend(seq[i], seq[i + 1], u), 1.0 - 0.02 * math.sin(math.pi * t)
         # 整段过渡有一次"下压-回弹"，模拟动作预备
         squash = 1.0 - 0.035 * math.sin(math.pi * t)
-        if t < 0.28:
-            return self.frames[self.current], squash
-        k = (t - 0.28) / 0.72
-        k = k * k * k * (k * (k * 6 - 15) + 10)  # smootherstep
+        # 全程平滑过渡。之前前 28% 完全静止、后段 smootherstep 猛冲，
+        # 观感是"卡一下再跳"——这才是过渡不自然的真凶。
+        k = t * t * (3 - 2 * t)
         base = self._frozen_img if self._frozen_img is not None else self.frames[self.current]
         return Image.blend(base, self.frames[self.target], k), squash
 
