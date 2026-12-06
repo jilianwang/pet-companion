@@ -21,6 +21,12 @@ from .render.warp import body_squash, head_nod, head_tilt
 MICRO_MOTION: dict = {}
 
 
+# 待命时的微动作：不换姿势，只让局部动一下
+MICRO_EVENTS = ("idle_turn", "ear_down")
+MICRO_GAP = (4.5, 11.0)
+MICRO_LEN = (0.45, 0.9)
+
+
 # 待命时随机插入的小动作（活物感的关键：状态内部要会自己干别的事）
 ACTS = ("scratch_ear", "lick_paw")
 ACT_GAP = (9.0, 20.0)      # 两次小动作的间隔
@@ -62,7 +68,11 @@ class Pet:
         self._perf = {"bp": 1.0, "ba": 1.0, "mf": 1.0}
         self._act_pose = None
         self._act_until = 0.0
-        self._next_act_at = -1.0   # -1 = 还没初始化，第一次 tick 时再排              # 下次姿态仲裁时间
+        self._next_act_at = -1.0   # -1 = 还没初始化，第一次 tick 时再排
+        self._micro_name = None
+        self._micro_until = 0.0
+        self._micro_start = 0.0
+        self._next_micro_at = -1.0              # 下次姿态仲裁时间
 
     # ---------- 姿态选择 ----------
 
@@ -189,14 +199,30 @@ class Pet:
             else:
                 self._pose = self._act_pose
 
-        # 微动：4.5 秒一个来回的缓慢转头（只有 idle 有素材）
+        # 微动作：偶发一次局部动作（转头 / 耳朵垂），不是持续循环
         micro = 0.0
-        if self._pose == "idle":
-            micro = (math.sin(2.0 * math.pi * now / (4.5 * self._perf["mf"])) + 1.0) * 0.5 * 0.85
+        if self._next_micro_at < 0:
+            self._next_micro_at = now + self.rng.uniform(*MICRO_GAP)
+        if (self._pose == "idle" and self._micro_name is None
+                and now >= self._next_micro_at):
+            self._micro_name = self.rng.choice(MICRO_EVENTS)
+            self._micro_start = now
+            self._micro_until = now + self.rng.uniform(*MICRO_LEN)
+            self._next_micro_at = now + self.rng.uniform(*MICRO_GAP)
+        if self._micro_name is not None:
+            if now >= self._micro_until:
+                self._micro_name = None
+            else:
+                span = max(0.001, self._micro_until - self._micro_start)
+                x = (now - self._micro_start) / span
+                # 三角包络：淡入淡出
+                env = x * 2 if x < 0.5 else (1 - x) * 2
+                micro = max(0.0, min(1.0, env)) * 0.9
 
         img = self.compositor.render(
             self._pose, dt=dt, breath=breath, dx=0.0, dy=0.0, blink=blink,
             breath_amp=breath_amp, micro=micro,
+            micro_name=(self._micro_name if self._micro_name else None),
         )
         return self._apply_micro(img, now)
 

@@ -34,7 +34,7 @@ TRANSITION_SETS = {
 POSES = ("idle", "curious", "happy", "annoyed", "sleep", "sleep_flat", "cuddle", "startled",
          "scratch_ear", "lick_paw")
 # 叠加用的特殊帧
-OVERLAYS = ("blink", "blink_curious", "blink_cuddle")
+OVERLAYS = ("blink", "blink_curious", "blink_cuddle", "ear_down")
 
 # 微动帧：只在 idle 上做（AI 对其他姿态的变体不可控）
 MICRO_BY_POSE = {"idle": "idle_turn"}
@@ -194,10 +194,11 @@ class PoseRenderer:
     def render(self, pose: str, dt: float = 0.04,
                breath: float = 0.0, dx: float = 0.0, dy: float = 0.0,
                blink: float = 0.0, breath_amp: float = 2.6,
-               micro: float = 0.0) -> Image.Image:
+               micro: float = 0.0, micro_name: str | None = None) -> Image.Image:
         self._advance(pose, dt)
         img, squash_amt = self._blended()
-        micro_name = MICRO_BY_POSE.get(self.target)
+        if micro_name is None:
+            micro_name = MICRO_BY_POSE.get(self.target)
         if micro > 0.01 and micro_name and micro_name in self.frames:
             img = Image.blend(img, self.frames[micro_name], min(0.9, micro))
 

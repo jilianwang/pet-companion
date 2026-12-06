@@ -95,3 +95,71 @@ def head_tilt(img: Image.Image, amount: float,
             out[i, :w + shift] = a[i, -shift:]
             out[i, w + shift:] = bg
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+def ear_twitch(img: Image.Image, amount: float, side: str = "left",
+               cx: float = 0.30, cy: float = 0.15,
+               rx: float = 0.18, ry: float = 0.16,
+               amplitude: float = 2.0) -> Image.Image:
+    """耳朵微动：只让一只耳朵区域轻微位移，头和身体完全不动。
+
+    amount ∈ [-1,1]。用法比整图平移更真：这是次级运动——身体静止时
+    耳朵还在动，观众读出来就是"活的"。
+    """
+    if abs(amount) < 0.02:
+        return img
+    from PIL import ImageDraw, ImageFilter
+    w, h = img.size
+    cxp = (1.0 - cx) if side == "right" else cx
+    box = (int((cxp - rx) * w), int((cy - ry) * h),
+           int((cxp + rx) * w), int((cy + ry) * h))
+    box = (max(0, box[0]), max(0, box[1]), min(w, box[2]), min(h, box[3]))
+    ear = img.crop(box)
+    # 羽化椭圆 mask：边缘不要硬切
+    mask = Image.new("L", ear.size, 0)
+    d = ImageDraw.Draw(mask)
+    d.ellipse((2, 2, ear.width - 2, ear.height - 2), fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(max(2, int(min(ear.size) * 0.18))))
+
+    dx = int(round(amount * amplitude))
+    dy = int(round(amount * amplitude * 0.5))
+    out = img.copy()
+    out.paste(ear, (box[0] + dx, box[1] + dy), mask)
+    return out
+
+
+def ear_swing(img: Image.Image, amount: float, side: str = "left",
+              cx: float = 0.29, cy: float = 0.16,
+              rx: float = 0.20, ry: float = 0.19,
+              max_deg: float = 7.0) -> Image.Image:
+    """耳朵摆动：以耳根为轴心的小幅旋转，根部不动、尖端动。
+
+    这才是次级运动——平移一块区域只会产生重影，绕根旋转才读作"耳朵在动"。
+    """
+    if abs(amount) < 0.02:
+        return img
+    w, h = img.size
+    cxp = (1.0 - cx) if side == "right" else cx
+    box = (int((cxp - rx) * w), int((cy - ry) * h),
+           int((cxp + rx) * w), int((cy + ry) * h))
+    box = (max(0, box[0]), max(0, box[1]), min(w, box[2]), min(h, box[3]))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        return img
+    ear = img.crop(box)
+
+    # 羽化椭圆 mask
+    from PIL import ImageDraw, ImageFilter
+    mask = Image.new("L", ear.size, 0)
+    d = ImageDraw.Draw(mask)
+    d.ellipse((2, 2, ear.width - 2, ear.height - 2), fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(max(2, int(min(ear.size) * 0.16))))
+
+    # 旋转轴心放在耳根（区域底部中央）
+    bg = img.getpixel((2, 2))
+    sign = -1.0 if side == "right" else 1.0
+    deg = amount * max_deg * sign
+    rotated = ear.rotate(deg, center=(ear.width // 2, ear.height),
+                         resample=Image.BICUBIC, fillcolor=bg)
+    out = img.copy()
+    out.paste(rotated, (box[0], box[1]), mask)
+    return out
