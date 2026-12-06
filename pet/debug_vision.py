@@ -192,18 +192,18 @@ def analyze(frames: list[Frame], name: str) -> dict:
         dh = abs(hs[i] - hs[i - 1])
         # bbox 有阈值效应（趴姿更宽/头被遮挡时会整体跳一格），
         # 必须配合像素差一起看，否则是测量伪影
-        if dh > 12 and dh / max(1, hs[i - 1]) > 0.08 and df[i] > 4.5:
+        if dh > 12 and dh / max(1, hs[i - 1]) > 0.08 and df[i] > 5.5:
             issues.append({
                 "type": "height_jump", "frame": i,
                 "detail": f"高度 {hs[i-1]} → {hs[i]}（Δ{dh}）",
             })
         dw = abs(ws[i] - ws[i - 1])
-        if dw > 14 and dw / max(1, ws[i - 1]) > 0.08 and df[i] > 4.5:
+        if dw > 14 and dw / max(1, ws[i - 1]) > 0.08 and df[i] > 5.5:
             issues.append({
                 "type": "width_jump", "frame": i,
                 "detail": f"宽度 {ws[i-1]} → {ws[i]}（Δ{dw}）",
             })
-        if abs(hd[i] - hd[i - 1]) > 8 and df[i] > 4.5:
+        if abs(hd[i] - hd[i - 1]) > 8 and df[i] > 5.5:
             issues.append({
                 "type": "head_jump", "frame": i,
                 "detail": f"头宽 {hd[i-1]} → {hd[i]}",

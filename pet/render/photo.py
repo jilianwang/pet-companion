@@ -25,8 +25,7 @@ TRANSITION_SETS = {
     # 只用 50% 帧：25% 帧高度 214，比坐睡 197 还高，会让"坐下"先"站起来"
     ("idle", "sleep"): ("idle_sleep_50",),
     ("idle", "cuddle"): ("idle_cuddle_50",),
-    # 新趴姿与坐睡的头/耳已一致，旧中间帧不再匹配，改直接交叉淡化
-    # ("sleep", "sleep_flat"): ("sleep_flat_25",),
+    ("sleep", "sleep_flat"): ("sleep_flat_mid",),
     ("happy", "annoyed"): ("happy_annoyed_50",),
     ("happy", "curious"): ("happy_curious_50",),
     ("happy", "cuddle"): ("happy_cuddle_50",),
