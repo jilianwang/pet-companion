@@ -51,7 +51,9 @@ class Pet:
         self._flat_at: float | None = None      # 何时从坐转为趴
         self._wake_stage: str | None = None     # 醒来时的中转姿态
         self._wake_at: float = 0.0
-        self._next_arbitrate = 0.0              # 下次姿态仲裁时间
+        self._next_arbitrate = 0.0
+        # 表演参数：每次进入状态时重新随机，同一个状态不会每次都一模一样
+        self._perf = {"bp": 1.0, "ba": 1.0, "mf": 1.0}              # 下次姿态仲裁时间
 
     # ---------- 姿态选择 ----------
 
@@ -124,6 +126,11 @@ class Pet:
                 self._pose = POSE_MAP.get(self.behavior.state, "idle")
         elif self.behavior.state != self._last_state:
             self._last_state = self.behavior.state
+            self._perf = {
+                "bp": self.rng.uniform(0.86, 1.14),   # 呼吸周期
+                "ba": self.rng.uniform(0.88, 1.18),   # 呼吸幅度
+                "mf": self.rng.uniform(0.85, 1.18),   # 微动频率
+            }
             self._pose = self._choose_pose()
 
         # 待命时每 0.35-0.6 秒仲裁一次姿态
@@ -145,9 +152,14 @@ class Pet:
         # 呼吸：按姿态区分节奏与幅度
         if self._pose == "sleep_flat":
             period, breath_amp = 10.5, 3.0       # 趴着睡：更慢更深
+        elif self._pose == "happy":
+            # 笑得喘气：快而浅，不是平时的呼吸
+            period, breath_amp = 1.35, 3.0
         else:
             period = 5.8 + (1.0 - self.mood.energy) * 3.0
             breath_amp = 2.1
+        period *= self._perf["bp"]
+        breath_amp *= self._perf["ba"]
         phase = ((now % period) / period) if period > 0 else 0.0
         breath = math.sin(2.0 * math.pi * phase)
         blink = self.behavior.blink_progress(now)
@@ -155,7 +167,7 @@ class Pet:
         # 微动：4.5 秒一个来回的缓慢转头（只有 idle 有素材）
         micro = 0.0
         if self._pose == "idle":
-            micro = (math.sin(2.0 * math.pi * now / 4.5) + 1.0) * 0.5 * 0.85
+            micro = (math.sin(2.0 * math.pi * now / (4.5 * self._perf["mf"])) + 1.0) * 0.5 * 0.85
 
         img = self.compositor.render(
             self._pose, dt=dt, breath=breath, dx=0.0, dy=0.0, blink=blink,

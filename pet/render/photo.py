@@ -90,6 +90,8 @@ class PoseRenderer:
         self.current = "idle"
         self.target = "idle"
         self.t = 1.0
+        self._last_img = None
+        self._frozen_img = None
 
     # ---------- 过渡 ----------
 
@@ -113,7 +115,15 @@ class PoseRenderer:
         if pose not in self.frames or pose in OVERLAYS:
             pose = "idle"
         if pose != self.target:
-            if self.t < 1.0:
+            # 起点必须是"屏幕上正在显示的那一张"，否则第一帧会跳
+            # （呼吸/眨眼/微动都叠在上一帧上，不能用原始姿态图当起点）
+            if self._last_img is not None:
+                self._frozen_img = self._last_img
+                if self.t < 1.0:
+                    if (self.t >= COMMIT_POINT
+                            and PRIORITY.get(pose, 50) >= PRIORITY.get(self.target, 50)):
+                        return
+            elif self.t < 1.0:
                 # 正在过渡中：过承诺点后只让更高优先级打断
                 if (self.t >= COMMIT_POINT
                         and PRIORITY.get(pose, 50) >= PRIORITY.get(self.target, 50)):
@@ -161,7 +171,8 @@ class PoseRenderer:
             return self.frames[self.current], squash
         k = (t - 0.28) / 0.72
         k = k * k * k * (k * (k * 6 - 15) + 10)  # smootherstep
-        return Image.blend(self.frames[self.current], self.frames[self.target], k), squash
+        base = self._frozen_img if self._frozen_img is not None else self.frames[self.current]
+        return Image.blend(base, self.frames[self.target], k), squash
 
     # ---------- 变换 ----------
 
@@ -192,5 +203,6 @@ class PoseRenderer:
         blink_name = BLINK_BY_POSE.get(self.target)
         if blink > 0.01 and blink_name and blink_name in self.frames:
             img = Image.blend(img, self.frames[blink_name], min(0.9, blink))
+        self._last_img = img.copy()
         return self._transform(img, breath, dx, dy, squash=1.0 - squash_amt,
                                breath_amp=breath_amp)
