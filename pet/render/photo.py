@@ -35,6 +35,9 @@ POSES = ("idle", "curious", "happy", "annoyed", "sleep", "sleep_flat", "cuddle",
 # 叠加用的特殊帧
 OVERLAYS = ("blink", "blink_curious", "blink_cuddle")
 
+# 微动帧：只在 idle 上做（AI 对其他姿态的变体不可控）
+MICRO_BY_POSE = {"idle": "idle_turn"}
+
 # 每个姿态对应的眨眼帧（没列出的姿态不眨眼）
 BLINK_BY_POSE = {
     "idle": "blink",
@@ -178,9 +181,14 @@ class PoseRenderer:
 
     def render(self, pose: str, dt: float = 0.04,
                breath: float = 0.0, dx: float = 0.0, dy: float = 0.0,
-               blink: float = 0.0, breath_amp: float = 2.6) -> Image.Image:
+               blink: float = 0.0, breath_amp: float = 2.6,
+               micro: float = 0.0) -> Image.Image:
         self._advance(pose, dt)
         img, squash_amt = self._blended()
+        micro_name = MICRO_BY_POSE.get(self.target)
+        if micro > 0.01 and micro_name and micro_name in self.frames:
+            img = Image.blend(img, self.frames[micro_name], min(0.9, micro))
+
         blink_name = BLINK_BY_POSE.get(self.target)
         if blink > 0.01 and blink_name and blink_name in self.frames:
             img = Image.blend(img, self.frames[blink_name], min(0.9, blink))

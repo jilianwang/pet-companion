@@ -16,15 +16,9 @@ from .render.warp import body_squash, head_nod, head_tilt
 
 # 每个姿态的微动作：区域形变（头/身体），不是整图平移
 # nod=点头 tilt=歪头 squash=缩一下
-MICRO_MOTION = {
-    "curious":   ("tilt",   1.7, 0.45),
-    "happy":     ("nod",    0.8, 2.20),
-    "annoyed":   ("tilt",   1.1, 2.20),
-    "cuddle":    ("tilt",   1.9, 0.50),
-    "sleep":     ("nod",    1.4, 0.22),
-    "sleep_flat":("nod",    0.9, 0.14),
-    "startled":  ("squash", 0.9, 5.00),
-}
+# 微动作暂时关闭：局部形变会让角色"橡皮泥化"，比静止更假。
+# 真微动需要部件分层或序列帧，见 PROGRESS.md 的"微动作路线"。
+MICRO_MOTION: dict = {}
 
 
 # 行为状态 -> 基础姿态
@@ -150,17 +144,22 @@ class Pet:
 
         # 呼吸：按姿态区分节奏与幅度
         if self._pose == "sleep_flat":
-            period, breath_amp = 8.5, 3.2       # 趴着睡：更慢更深
+            period, breath_amp = 10.5, 3.0       # 趴着睡：更慢更深
         else:
-            period = 4.0 + (1.0 - self.mood.energy) * 2.5
-            breath_amp = 2.6
+            period = 5.8 + (1.0 - self.mood.energy) * 3.0
+            breath_amp = 2.1
         phase = ((now % period) / period) if period > 0 else 0.0
         breath = math.sin(2.0 * math.pi * phase)
         blink = self.behavior.blink_progress(now)
 
+        # 微动：4.5 秒一个来回的缓慢转头（只有 idle 有素材）
+        micro = 0.0
+        if self._pose == "idle":
+            micro = (math.sin(2.0 * math.pi * now / 4.5) + 1.0) * 0.5 * 0.85
+
         img = self.compositor.render(
             self._pose, dt=dt, breath=breath, dx=0.0, dy=0.0, blink=blink,
-            breath_amp=breath_amp,
+            breath_amp=breath_amp, micro=micro,
         )
         return self._apply_micro(img, now)
 
