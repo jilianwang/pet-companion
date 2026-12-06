@@ -22,8 +22,10 @@ MICRO_MOTION: dict = {}
 
 
 # 待命时的微动作：不换姿势，只让局部动一下
-MICRO_EVENTS = ("idle_turn", "ear_down")
-MICRO_GAP = (4.5, 11.0)
+MICRO_EVENTS = ("idle_turn", "ear_down", "squint", "tail_swish", "eyes_wide", "look_side")
+# 权重：表情类高频，甩尾巴低频（幅度大，太频繁会显怪）
+MICRO_WEIGHTS = {"squint": 3, "look_side": 3, "idle_turn": 2, "ear_down": 2, "eyes_wide": 2, "tail_swish": 1}
+MICRO_GAP = (3.5, 8.5)
 MICRO_LEN = (0.45, 0.9)
 
 
@@ -205,7 +207,8 @@ class Pet:
             self._next_micro_at = now + self.rng.uniform(*MICRO_GAP)
         if (self._pose == "idle" and self._micro_name is None
                 and now >= self._next_micro_at):
-            self._micro_name = self.rng.choice(MICRO_EVENTS)
+            names = list(MICRO_EVENTS)
+            self._micro_name = self.rng.choices(names, weights=[MICRO_WEIGHTS[n] for n in names], k=1)[0]
             self._micro_start = now
             self._micro_until = now + self.rng.uniform(*MICRO_LEN)
             self._next_micro_at = now + self.rng.uniform(*MICRO_GAP)

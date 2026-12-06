@@ -34,7 +34,7 @@ TRANSITION_SETS = {
 POSES = ("idle", "curious", "happy", "annoyed", "sleep", "sleep_flat", "cuddle", "startled",
          "scratch_ear", "lick_paw")
 # 叠加用的特殊帧
-OVERLAYS = ("blink", "blink_curious", "blink_cuddle", "ear_down")
+OVERLAYS = ("blink", "blink_curious", "blink_cuddle", "ear_down", "squint", "tail_swish", "eyes_wide", "look_side")
 
 # 微动帧：只在 idle 上做（AI 对其他姿态的变体不可控）
 MICRO_BY_POSE = {"idle": "idle_turn"}
