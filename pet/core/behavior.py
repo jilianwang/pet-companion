@@ -26,6 +26,7 @@ class State(str, Enum):
     HAPPY = "happy"
     ANNOYED = "annoyed"
     CURIOUS = "curious"
+    STARTLED = "startled"
 
 
 @dataclass
@@ -37,6 +38,22 @@ class Pending:
 
 class Behavior:
     REJECT_THRESHOLD = 0.70
+    MIN_DWELL = 1.2          # 状态最短停留（秒），防抖动
+    RAPID_PRESS = 0.18       # 双击判定窗口
+    HAPPY_ENTER = 0.30
+    HAPPY_EXIT = 0.24
+
+    # 行为层优先级：数值越小越优先
+    STATE_PRIORITY = {
+        State.STARTLED: 0,
+        State.ANNOYED: 20,
+        State.HAPPY: 30,
+        State.LOOK: 40,
+        State.CURIOUS: 40,
+        State.YAWN: 60,
+        State.SLEEP: 60,
+        State.IDLE: 90,
+    }
     ANNOYED_ENTER = 0.60
     ANNOYED_EXIT = 0.35
     IDLE_TO_SLEEP = 45.0
@@ -53,6 +70,7 @@ class Behavior:
         self.state_until: float | None = None
         self.pending: list[Pending] = []
         self.last_event_at = 0.0
+        self.last_key_at: float | None = None
         self.entry_at = 0.0
 
         self.blink_start: float | None = None
@@ -68,6 +86,12 @@ class Behavior:
     def on_key(self, key: str, now: float, mood: Mood, memory: Memory) -> dict:
         """四键输入。返回本次调度摘要（便于测试与日志）。"""
         memory.record_interaction(now)
+        rapid = self.last_key_at is not None and (now - self.last_key_at) < self.RAPID_PRESS
+        self.last_key_at = now
+        if rapid and self.state != State.STARTLED:
+            self._enter(State.STARTLED, now, duration=1.2)
+            self._log(now, "startled", reason="rapid_double_press")
+            return {"delay": 0.05, "outcome": "startled"}
         was_sleeping = self.state == State.SLEEP
         if was_sleeping:
             # 被吵醒：有点起床气
@@ -194,7 +218,7 @@ class Behavior:
                       mood=mood.snapshot())
             if mood.irritation >= self.ANNOYED_ENTER:
                 self._enter(State.ANNOYED, now, duration=1.8)
-            elif mood.closeness >= 0.3:
+            elif mood.closeness >= (self.HAPPY_EXIT if self.state == State.HAPPY else self.HAPPY_ENTER):
                 self._enter(State.HAPPY, now, duration=2.4)
             else:
                 # 猫系默认：看你一眼，不一定凑过来
@@ -202,6 +226,11 @@ class Behavior:
                 self._enter(State.LOOK, now, duration=1.4)
 
     def _enter(self, state: State, now: float, duration: float | None = None) -> None:
+        # 最小驻留：刚进状态 1.2 秒内，低优先级的新状态不许抢
+        if (self.state != state
+                and now - self.entry_at < self.MIN_DWELL
+                and self.STATE_PRIORITY.get(state, 50) >= self.STATE_PRIORITY.get(self.state, 50)):
+            return
         self.state = state
         self.entry_at = now
         self.state_until = None if duration is None else now + duration

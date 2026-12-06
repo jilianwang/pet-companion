@@ -22,6 +22,7 @@ POSE_MAP = {
     State.ANNOYED: "annoyed",
     State.SLEEP: "sleep",
     State.YAWN: "idle",   # 没有打哈欠素材，别突然坐下
+    State.STARTLED: "startled",
 }
 
 
