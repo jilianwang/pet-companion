@@ -97,8 +97,10 @@ class PoseRenderer:
     # ---------- 过渡 ----------
 
     # 构图差异大的切换走快速过渡，避免交叉淡化出现"双影"
-    FAST_POSES = {"sleep", "sleep_flat"}
-    FAST_SECONDS = 0.12
+    # 只对"被吓到"这类需要瞬时反应的动作用快切；
+    # 坐↔趴是身体重心大动作，必须按中间帧数给足时长，否则每张中间帧只显示 1 帧＝跳帧
+    FAST_POSES = {"startled"}
+    FAST_SECONDS = 0.16
 
     # 有中间帧时，按帧数决定时长（跨度越大给得越长）
     TRANSITION_SECONDS_BY_FRAMES = {1: 0.45, 2: 0.65, 3: 0.90}
