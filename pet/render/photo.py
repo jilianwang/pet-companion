@@ -26,6 +26,8 @@ TRANSITION_SETS = {
     ("idle", "cuddle"): ("idle_cuddle_50",),
     ("sleep", "sleep_flat"): ("sleep_flat_25", "sleep_flat_50"),
     ("happy", "annoyed"): ("happy_annoyed_50",),
+    ("happy", "curious"): ("happy_curious_50",),
+    ("happy", "cuddle"): ("happy_cuddle_50",),
 }
 
 # 可独立显示的姿态

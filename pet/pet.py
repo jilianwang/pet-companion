@@ -13,6 +13,20 @@ from .core.mood import Mood
 from .render.animator import Animator
 from .render.photo import PoseRenderer
 
+# 每个姿态的微动作：kind, 幅度(px), 频率(Hz)
+# sway=慢速左右晃 / shake=高频抖 / bounce=弹跳 / lean=前后倾
+MICRO_MOTION = {
+    "idle":      ("sway",   2.0, 0.30),
+    "curious":   ("lean",   1.6, 0.55),
+    "happy":     ("bounce", 2.4, 2.20),
+    "annoyed":   ("shake",  1.2, 2.80),
+    "cuddle":    ("sway",   2.6, 0.65),
+    "sleep":     ("nod",    0.0, 0.00),
+    "sleep_flat":("nod",    0.0, 0.00),
+    "startled":  ("shake",  1.6, 5.00),
+}
+
+
 # 行为状态 -> 基础姿态
 POSE_MAP = {
     State.IDLE: "idle",
@@ -73,7 +87,7 @@ class Pet:
             "curious": 0.55 * m.curiosity,
             "cuddle": 0.95 * m.closeness if m.irritation < 0.35 else 0.0,
             "annoyed": 0.90 * m.irritation,
-            "sleep": 1.10 * (1.0 - m.energy) if m.energy < 0.45 else 0.0,
+            # sleep 不参与仲裁：睡眠由行为状态机统一管，避免"坐着闭眼但状态还是待命"
         }
         # 随机扰动：同一动机下也不重复同一个动作
         for k in list(cands):
@@ -141,8 +155,23 @@ class Pet:
             breath_amp = 2.6
         phase = ((now % period) / period) if period > 0 else 0.0
         breath = math.sin(2.0 * math.pi * phase)
-        dx = 0.0   # 不做水平位移：呼吸是纵向的，左右晃会显得没对齐
+        dx = 0.0
         dy = 0.0
+
+        # 微动作：每个姿态有自己的小动作
+        motion = MICRO_MOTION.get(self._pose)
+        if motion:
+            kind, amp, freq = motion
+            ph = 2.0 * math.pi * freq * now
+            if kind == "sway":
+                dx = amp * math.sin(ph)
+            elif kind == "shake":
+                dx = amp * math.sin(ph)
+                dy = amp * 0.35 * math.cos(ph * 1.7)
+            elif kind == "bounce":
+                dy = -amp * abs(math.sin(ph))
+            elif kind == "lean":
+                dy = amp * 0.5 * math.sin(ph)
 
         blink = self.behavior.blink_progress(now)
 

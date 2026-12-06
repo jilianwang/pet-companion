@@ -142,7 +142,7 @@ class Behavior:
 
         # 5) 自发小动作
         if self.state == State.IDLE and now >= self.next_idle_at:
-            self._idle_action(now)
+            self._idle_action(now, mood)
             self.next_idle_at = now + self._next_idle_gap()
 
         # 6) 眨眼结束后清空
@@ -191,18 +191,29 @@ class Behavior:
         g = self.rng.expovariate(1.0 / 8.0)
         return min(max(g, 3.0), 20.0)
 
-    def _idle_action(self, now: float) -> None:
-        r = self.rng.random()
-        if r < 0.45:
+    def _idle_action(self, now: float, mood: Mood) -> None:
+        """自发行为：概率随心情变化，不是固定表。"""
+        w_look = 0.45 + 0.30 * mood.curiosity
+        w_curious = 0.25 * mood.curiosity
+        w_yawn = 0.20 + 0.50 * (1.0 - mood.energy)
+        w_ear = 0.20
+        w_none = 0.15
+        total = w_look + w_curious + w_yawn + w_ear + w_none
+        r = self.rng.random() * total
+
+        if r < w_look:
             self.look_target = self.rng.choice([-1.0, -0.6, 0.6, 1.0])
             self._enter(State.LOOK, now, duration=self.rng.uniform(1.0, 2.2))
             self._log(now, "idle_look", target=round(self.look_target, 2))
-        elif r < 0.65:
+        elif r < w_look + w_curious:
+            self._enter(State.CURIOUS, now, duration=self.rng.uniform(1.5, 2.5))
+            self._log(now, "idle_curious")
+        elif r < w_look + w_curious + w_yawn:
             self._enter(State.YAWN, now, duration=2.2)
             self._log(now, "idle_yawn")
-        elif r < 0.85:
+        elif r < w_look + w_curious + w_yawn + w_ear:
             self._log(now, "idle_ear_twitch")
-        # 剩下的 15%：什么都不做（有盲区、会发呆）
+        # 剩下的：什么都不做（有盲区、会发呆）
 
     def _apply(self, p: Pending, now: float, mood: Mood, memory: Memory) -> None:
         if p.kind == "reject":
