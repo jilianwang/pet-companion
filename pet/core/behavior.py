@@ -27,6 +27,7 @@ class State(str, Enum):
     ANNOYED = "annoyed"
     CURIOUS = "curious"
     STARTLED = "startled"
+    CUDDLE = "cuddle"
 
 
 @dataclass
@@ -48,6 +49,7 @@ class Behavior:
         State.STARTLED: 0,
         State.ANNOYED: 20,
         State.HAPPY: 30,
+        State.CUDDLE: 30,
         State.LOOK: 40,
         State.CURIOUS: 40,
         State.YAWN: 60,
@@ -131,9 +133,15 @@ class Behavior:
             self._enter(State.SLEEP, now, duration=None)
             self._log(now, "enter_sleep", idle_s=round(now - self.last_event_at, 1))
 
-        # 3) 状态超时回 idle
+        # 3) 状态超时回 idle；看完你之后，亲密度高可能主动凑过来
         if self.state != State.SLEEP and self.state_until is not None and now >= self.state_until:
-            self._enter(State.IDLE, now)
+            if (self.state in (State.LOOK, State.CURIOUS)
+                    and mood.closeness > 0.55
+                    and self.rng.random() < 0.35):
+                self._enter(State.CUDDLE, now, duration=2.4)
+                self._log(now, "follow_up", action="cuddle")
+            else:
+                self._enter(State.IDLE, now)
 
         # 4) 自发眨眼
         if now >= self.next_blink_at:
@@ -230,7 +238,10 @@ class Behavior:
             if mood.irritation >= self.ANNOYED_ENTER:
                 self._enter(State.ANNOYED, now, duration=1.8)
             elif mood.closeness >= (self.HAPPY_EXIT if self.state == State.HAPPY else self.HAPPY_ENTER):
-                self._enter(State.HAPPY, now, duration=2.4)
+                if mood.closeness > 0.70 and self.rng.random() < 0.45:
+                    self._enter(State.CUDDLE, now, duration=2.4)
+                else:
+                    self._enter(State.HAPPY, now, duration=2.4)
             else:
                 # 猫系默认：看你一眼，不一定凑过来
                 self.look_target = 0.0
