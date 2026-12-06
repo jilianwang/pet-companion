@@ -38,6 +38,13 @@ MICRO_GAP = (3.5, 8.5)
 MICRO_LEN = (0.45, 0.9)
 
 
+# 小动作的第二帧与周期：静态图换成两帧交替，才会真的"动"
+ACT_ANIM = {
+    "lick_paw": ("lick_paw_b", 0.62),
+    "scratch_ear": ("scratch_ear_b", 0.34),
+}
+
+
 # 待命时随机插入的小动作（活物感的关键：状态内部要会自己干别的事）
 ACTS = ("scratch_ear", "lick_paw")
 ACT_GAP = (28.0, 55.0)      # 两次小动作的间隔
@@ -217,13 +224,15 @@ class Pet:
             else:
                 self._pose = self._act_pose
 
-        # 舔爪不是静态图：两帧来回混合，让舌头真的在动
+        # 小动作不是静态图：两帧来回混合（舔爪 0.62s / 挠耳 0.34s）
         micro = 0.0
         micro_name = None
-        if self._act_pose == "lick_paw":
-            ph = 2.0 * math.pi * (now - self._act_start) / 0.62
+        _anim = ACT_ANIM.get(self._act_pose)
+        if _anim is not None:
+            _variant, _period = _anim
+            ph = 2.0 * math.pi * (now - self._act_start) / _period
             micro = (math.sin(ph) + 1.0) * 0.5 * 0.95
-            micro_name = "lick_paw_b"
+            micro_name = _variant
         if self._next_micro_at < 0:
             self._next_micro_at = now + self.rng.uniform(*MICRO_GAP)
         _cands = STATE_MICRO.get(self._pose, ())
