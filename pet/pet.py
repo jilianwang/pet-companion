@@ -24,15 +24,17 @@ MICRO_MOTION: dict = {}
 # 每个姿态专属的微动作/微表情：不换姿势，只让局部动一下
 STATE_MICRO = {
     "idle": ("idle_turn", "ear_down", "squint", "tail_swish", "eyes_wide", "look_side"),
-    "curious": ("curious_squint",),
-    "happy": ("happy_ear",),
-    "annoyed": ("annoyed_squint",),
-    "cuddle": ("cuddle_tilt",),
+    "curious": ("curious_squint", "curious_tail"),
+    "happy": ("happy_ear", "happy_tail"),
+    "annoyed": ("annoyed_squint",),   # 不耐烦不摇尾巴
+    "cuddle": ("cuddle_tilt", "cuddle_tail"),
 }
 
 MICRO_EVENTS = ("idle_turn", "ear_down", "squint", "tail_swish", "eyes_wide", "look_side")
 # 权重：表情类高频，甩尾巴低频（幅度大，太频繁会显怪）
-MICRO_WEIGHTS = {"squint": 3, "look_side": 3, "idle_turn": 2, "ear_down": 2, "eyes_wide": 2, "tail_swish": 1}
+MICRO_WEIGHTS = {"squint": 3, "look_side": 3, "idle_turn": 2, "ear_down": 2, "eyes_wide": 2, "tail_swish": 1,
+                 "happy_tail": 2, "cuddle_tail": 2, "curious_tail": 2,
+                 "curious_squint": 2, "happy_ear": 2, "annoyed_squint": 2, "cuddle_tilt": 2}
 MICRO_GAP = (3.5, 8.5)
 MICRO_LEN = (0.45, 0.9)
 
