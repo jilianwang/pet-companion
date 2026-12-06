@@ -21,7 +21,7 @@ POSE_MAP = {
     State.HAPPY: "happy",
     State.ANNOYED: "annoyed",
     State.SLEEP: "sleep",
-    State.YAWN: "sleep",
+    State.YAWN: "idle",   # 没有打哈欠素材，别突然坐下
 }
 
 
@@ -38,6 +38,10 @@ class Pet:
 
         self._pose = "idle"
         self._last_state = State.IDLE
+        self._flat_at: float | None = None      # 何时从坐转为趴
+        self._wake_stage: str | None = None     # 醒来时的中转姿态
+        self._wake_at: float = 0.0
+        self._next_arbitrate = 0.0              # 下次姿态仲裁时间
 
     # ---------- 姿态选择 ----------
 
@@ -58,6 +62,27 @@ class Pet:
 
         return pose
 
+    # ---------- 姿态仲裁 ----------
+
+    def _arbitrate_idle(self, now: float) -> None:
+        """待命时按心情打分选姿态：候选算分 -> 最高分 -> 滞回 -> 随机扰动。"""
+        m = self.mood
+        cands = {
+            "idle": 0.45,
+            "curious": 0.55 * m.curiosity,
+            "cuddle": 0.95 * m.closeness if m.irritation < 0.35 else 0.0,
+            "annoyed": 0.90 * m.irritation,
+            "sleep": 1.10 * (1.0 - m.energy) if m.energy < 0.45 else 0.0,
+        }
+        # 随机扰动：同一动机下也不重复同一个动作
+        for k in list(cands):
+            cands[k] *= 1.0 + self.rng.uniform(-0.18, 0.18)
+        best = max(cands, key=cands.get)
+        # 滞回：新候选要明显高于当前才切
+        if best != self._pose and cands.get(best, 0.0) < cands.get(self._pose, 0.0) + 0.15:
+            return
+        self._pose = best if cands.get(best, 0.0) >= 0.25 else "idle"
+
     # ---------- 输入 ----------
 
     def press(self, key: str) -> dict:
@@ -76,18 +101,40 @@ class Pet:
         self.mood.tick(dt)
         self.behavior.tick(now, dt, self.mood, self.memory)
 
-        if self.behavior.state != self._last_state:
+        # ② 从趴睡醒来：趴 → 坐 → 站，两段过渡，不瞬移
+        if (self._pose == "sleep_flat" and self.behavior.state != State.SLEEP
+                and self._wake_stage is None):
+            self._wake_stage = "sit"
+            self._wake_at = now + 0.6
+            self._pose = "sleep"
+
+        if self._wake_stage == "sit":
+            if now >= self._wake_at:
+                self._wake_stage = None
+                self._pose = POSE_MAP.get(self.behavior.state, "idle")
+        elif self.behavior.state != self._last_state:
             self._last_state = self.behavior.state
             self._pose = self._choose_pose()
 
-        # 睡眠两阶段：先坐着打盹，睡沉了趴下
-        if (self.behavior.state == State.SLEEP and self._pose == "sleep"
-                and now - self.behavior.entry_at > 20.0):
-            self._pose = "sleep_flat"
+        # 待命时每 0.35-0.6 秒仲裁一次姿态
+        if (self.behavior.state == State.IDLE and self._wake_stage is None
+                and now >= self._next_arbitrate):
+            self._arbitrate_idle(now)
+            self._next_arbitrate = now + self.rng.uniform(0.35, 0.6)
+
+        # ⑥ 睡眠两阶段：坐 18-26 秒后趴下（随机，别掐点）
+        if self.behavior.state == State.SLEEP:
+            if self._pose == "sleep":
+                if self._flat_at is None:
+                    self._flat_at = now + self.rng.uniform(18.0, 26.0)
+                elif now >= self._flat_at:
+                    self._pose = "sleep_flat"
+        else:
+            self._flat_at = None
 
         # 呼吸：按姿态区分节奏与幅度
         if self._pose == "sleep_flat":
-            period, breath_amp = 6.5, 2.2       # 趴着睡：慢一点，但看得出来
+            period, breath_amp = 8.5, 3.2       # 趴着睡：更慢更深
         else:
             period = 4.0 + (1.0 - self.mood.energy) * 2.5
             breath_amp = 2.6

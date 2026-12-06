@@ -70,6 +70,8 @@ class Behavior:
         memory.record_interaction(now)
         was_sleeping = self.state == State.SLEEP
         if was_sleeping:
+            # 被吵醒：有点起床气
+            mood.irritation = min(1.0, mood.irritation + 0.12)
             self._enter(State.IDLE, now)
         self.last_event_at = now
 
@@ -192,7 +194,7 @@ class Behavior:
                       mood=mood.snapshot())
             if mood.irritation >= self.ANNOYED_ENTER:
                 self._enter(State.ANNOYED, now, duration=1.8)
-            elif mood.closeness >= 0.5:
+            elif mood.closeness >= 0.3:
                 self._enter(State.HAPPY, now, duration=2.4)
             else:
                 # 猫系默认：看你一眼，不一定凑过来

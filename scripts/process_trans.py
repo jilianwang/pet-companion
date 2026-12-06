@@ -17,6 +17,9 @@ FILES = {
     "idle_annoyed_50": os.path.join(SRC, "idle_annoyed_50.png"),
     "idle_sleep_50": os.path.join(SRC, "idle_sleep_50.png"),
     "idle_cuddle_50": os.path.join(SRC, "idle_cuddle_50.png"),
+    "idle_sleep_25": os.path.join(SRC, "idle_sleep_25.png"),
+    "idle_sleep_75": os.path.join(SRC, "idle_sleep_75.png"),
+    "happy_annoyed_50": os.path.join(SRC, "happy_annoyed_50.png"),
 }
 CANVAS = 240
 TARGET_HEAD_W = 152

@@ -22,14 +22,38 @@ TRANSITION_SETS = {
     ("idle", "happy"): ("idle_happy_25", "idle_happy_50", "idle_happy_75"),
     ("idle", "curious"): ("idle_curious_50",),
     ("idle", "annoyed"): ("idle_annoyed_50",),
-    ("idle", "sleep"): ("idle_sleep_50",),
+    ("idle", "sleep"): ("idle_sleep_25", "idle_sleep_50", "idle_sleep_75"),
     ("idle", "cuddle"): ("idle_cuddle_50",),
+    ("sleep", "sleep_flat"): ("sleep_flat_25", "sleep_flat_50"),
+    ("happy", "annoyed"): ("happy_annoyed_50",),
 }
 
 # 可独立显示的姿态
 POSES = ("idle", "curious", "happy", "annoyed", "sleep", "sleep_flat", "cuddle", "startled")
 # 叠加用的特殊帧
-OVERLAYS = ("blink",)
+OVERLAYS = ("blink", "blink_curious", "blink_cuddle")
+
+# 每个姿态对应的眨眼帧（没列出的姿态不眨眼）
+BLINK_BY_POSE = {
+    "idle": "blink",
+    "curious": "blink_curious",
+    "cuddle": "blink_cuddle",
+}
+
+# 行为优先级：数值越小越优先
+PRIORITY = {
+    "startled": 0,
+    "annoyed": 20,
+    "happy": 30,
+    "cuddle": 30,
+    "curious": 40,
+    "sleep": 60,
+    "sleep_flat": 60,
+    "idle": 90,
+}
+
+# 过渡承诺点：过了这个进度，只接受更高优先级的打断
+COMMIT_POINT = 0.40
 
 
 class PoseRenderer:
@@ -68,9 +92,14 @@ class PoseRenderer:
     FAST_POSES = {"sleep", "sleep_flat"}
     FAST_SECONDS = 0.12
 
+    # 有中间帧时，按帧数决定时长（跨度越大给得越长）
+    TRANSITION_SECONDS_BY_FRAMES = {1: 0.45, 2: 0.65, 3: 0.90}
+
     def _duration(self, a: str, b: str) -> float:
-        if (a, b) in self.trans_frames or (b, a) in self.trans_frames:
-            return 0.45
+        key = (a, b) if (a, b) in self.trans_frames else (b, a)
+        if key in self.trans_frames:
+            n = len(self.trans_frames[key])
+            return self.TRANSITION_SECONDS_BY_FRAMES.get(n, 0.90)
         if a in self.FAST_POSES or b in self.FAST_POSES:
             return self.FAST_SECONDS
         return self.transition_seconds
@@ -79,8 +108,18 @@ class PoseRenderer:
         if pose not in self.frames or pose in OVERLAYS:
             pose = "idle"
         if pose != self.target:
+            if self.t < 1.0:
+                # 正在过渡中：过承诺点后只让更高优先级打断
+                if (self.t >= COMMIT_POINT
+                        and PRIORITY.get(pose, 50) >= PRIORITY.get(self.target, 50)):
+                    return
+                # 冻结当前混合结果，从它淡向新目标（单层重定向）
+                frozen, _ = self._blended()
+                self.frames["__frozen__"] = frozen
+                self.current = "__frozen__"
+            else:
+                self.current = self.target
             self._dur = self._duration(self.target, pose)
-            self.current = self.target
             self.target = pose
             self.t = 0.0
         if self.t < 1.0:
@@ -140,7 +179,8 @@ class PoseRenderer:
                blink: float = 0.0, breath_amp: float = 2.6) -> Image.Image:
         self._advance(pose, dt)
         img, squash_amt = self._blended()
-        if blink > 0.01 and self.target in ("idle", "curious"):
-            img = Image.blend(img, self.frames["blink"], min(0.9, blink))
+        blink_name = BLINK_BY_POSE.get(self.target)
+        if blink > 0.01 and blink_name and blink_name in self.frames:
+            img = Image.blend(img, self.frames[blink_name], min(0.9, blink))
         return self._transform(img, breath, dx, dy, squash=1.0 - squash_amt,
                                breath_amp=breath_amp)

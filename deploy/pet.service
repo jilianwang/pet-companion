@@ -4,6 +4,8 @@ After=network.target
 
 [Service]
 Type=simple
+# 关掉 Linux 控制台光标，否则会叠在宠物画面左上角闪
+ExecStartPre=/bin/sh -c 'echo 0 > /sys/class/graphics/fbcon/cursor_blink || true'
 WorkingDirectory=/root/pet-companion
 ExecStart=/usr/bin/python3 -m pet.adapters.board_main --fps 24
 Restart=on-failure

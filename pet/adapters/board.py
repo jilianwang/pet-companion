@@ -9,6 +9,7 @@ import glob
 import os
 import struct
 import subprocess
+import sys
 from dataclasses import dataclass
 
 from PIL import Image
@@ -28,6 +29,7 @@ class Board:
         self.fb_path = fb_path
         self.fb: FbInfo | None = None
         self.kbd_path: str | None = None
+        self._key_fd: int | None = None
         self._keymap: dict[int, str] = {}
 
     # ---------- 探测 ----------
@@ -110,37 +112,62 @@ class Board:
     }
 
     def open_keys(self, path: str | None = None) -> None:
+        """打开按键设备并保持 fd（每帧开关会丢事件）。"""
         if path:
             self.kbd_path = path
         elif self.kbd_path is None:
             events = sorted(glob.glob("/dev/input/event*"))
-            self.kbd_path = events[0] if events else None
-        # 不做持久 fd，poll_keys 每次自行 open/close，避免泄漏
+            # 优先选名字含 lradc / 7030800 的设备
+            for p in events:
+                try:
+                    name = open(f"/sys/class/input/{os.path.basename(p)}/device/name").read()
+                except OSError:
+                    name = ""
+                if "lradc" in name.lower() or "7030800" in name:
+                    self.kbd_path = p
+                    break
+            # 已知板子的按键固定是 event1，作为兜底
+            if self.kbd_path is None and "/dev/input/event1" in events:
+                self.kbd_path = "/dev/input/event1"
+            if self.kbd_path is None:
+                self.kbd_path = events[0] if events else None
+        if self.kbd_path and self._key_fd is None:
+            try:
+                self._key_fd = os.open(self.kbd_path, os.O_RDONLY | os.O_NONBLOCK)
+                print(f"keys: {self.kbd_path} opened", flush=True)
+            except OSError as e:
+                print(f"keys: open failed {e}", file=sys.stderr, flush=True)
 
     def poll_keys(self) -> list[str]:
-        """非阻塞读取按键事件，返回按下的键（'1'..'4'）。"""
-        if not self.kbd_path or not os.path.exists(self.kbd_path):
+        """非阻塞读取按键事件。未知键码返回 '?<code>'，便于真机校准。"""
+        if self._key_fd is None:
+            self.open_keys()
+        if self._key_fd is None:
             return []
-        keys = []
-        try:
-            fd = os.open(self.kbd_path, os.O_RDONLY | os.O_NONBLOCK)
-        except OSError:
-            return []
-        try:
-            while True:
-                data = os.read(fd, 24)
-                if len(data) < 24:
-                    break
-                _sec, _usec, etype, code, value = struct.unpack("<qqHHi", data)
+        keys: list[str] = []
+        while True:
+            try:
+                data = os.read(self._key_fd, 24 * 32)
+            except BlockingIOError:
+                break
+            except OSError:
+                return keys
+            if not data:
+                break
+            for i in range(0, len(data) - 23, 24):
+                _s, _u, etype, code, value = struct.unpack("<qqHHi", data[i:i + 24])
                 if etype == 1 and value == 1:
                     k = self.KEYMAP.get(code)
-                    if k:
-                        keys.append(k)
-        except BlockingIOError:
-            pass
-        finally:
-            os.close(fd)
+                    keys.append(k if k else f"?{code}")
         return keys
+
+    def close(self) -> None:
+        if self._key_fd is not None:
+            try:
+                os.close(self._key_fd)
+            except OSError:
+                pass
+            self._key_fd = None
 
     # ---------- 声音 ----------
 
