@@ -31,7 +31,8 @@ TRANSITION_SETS = {
 }
 
 # 可独立显示的姿态
-POSES = ("idle", "curious", "happy", "annoyed", "sleep", "sleep_flat", "cuddle", "startled")
+POSES = ("idle", "curious", "happy", "annoyed", "sleep", "sleep_flat", "cuddle", "startled",
+         "scratch_ear", "lick_paw")
 # 叠加用的特殊帧
 OVERLAYS = ("blink", "blink_curious", "blink_cuddle")
 

@@ -21,6 +21,12 @@ from .render.warp import body_squash, head_nod, head_tilt
 MICRO_MOTION: dict = {}
 
 
+# 待命时随机插入的小动作（活物感的关键：状态内部要会自己干别的事）
+ACTS = ("scratch_ear", "lick_paw")
+ACT_GAP = (9.0, 20.0)      # 两次小动作的间隔
+ACT_LEN = (1.8, 2.8)       # 小动作持续时长
+
+
 # 行为状态 -> 基础姿态
 POSE_MAP = {
     State.IDLE: "idle",
@@ -53,7 +59,10 @@ class Pet:
         self._wake_at: float = 0.0
         self._next_arbitrate = 0.0
         # 表演参数：每次进入状态时重新随机，同一个状态不会每次都一模一样
-        self._perf = {"bp": 1.0, "ba": 1.0, "mf": 1.0}              # 下次姿态仲裁时间
+        self._perf = {"bp": 1.0, "ba": 1.0, "mf": 1.0}
+        self._act_pose = None
+        self._act_until = 0.0
+        self._next_act_at = -1.0   # -1 = 还没初始化，第一次 tick 时再排              # 下次姿态仲裁时间
 
     # ---------- 姿态选择 ----------
 
@@ -163,6 +172,22 @@ class Pet:
         phase = ((now % period) / period) if period > 0 else 0.0
         breath = math.sin(2.0 * math.pi * phase)
         blink = self.behavior.blink_progress(now)
+
+        # 小动作：待命时自己挠挠耳朵、舔舔爪子
+        if self._next_act_at < 0:
+            self._next_act_at = now + self.rng.uniform(*ACT_GAP)
+        if (self.behavior.state == State.IDLE and self._act_pose is None
+                and now >= self._next_act_at):
+            self._act_pose = self.rng.choice(ACTS)
+            self._act_until = now + self.rng.uniform(*ACT_LEN)
+            self._next_act_at = now + self.rng.uniform(*ACT_GAP)
+            self._pose = self._act_pose
+        elif self._act_pose is not None:
+            if now >= self._act_until:
+                self._act_pose = None
+                self._pose = self._choose_pose()
+            else:
+                self._pose = self._act_pose
 
         # 微动：4.5 秒一个来回的缓慢转头（只有 idle 有素材）
         micro = 0.0
