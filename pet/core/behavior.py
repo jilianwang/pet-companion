@@ -216,6 +216,13 @@ class Behavior:
         g = self.rng.expovariate(1.0 / 8.0)
         return min(max(g, 3.0), 20.0)
 
+    def _poisson_interval(self, mood: Mood) -> float:
+        """指数分布间隔：自然的东西没有"固定节奏"。均值随心情变。"""
+        mean = 7.0 * (1.0 - 0.35 * mood.curiosity) * (1.0 + 1.2 * (1.0 - mood.energy))
+        mean = max(3.0, min(20.0, mean))
+        gap = -mean * math.log(1.0 - self.rng.random())
+        return max(1.5, gap)   # 最小间隔，避免两个动作挤一起
+
     def _try_initiative(self, now: float, mood: Mood) -> None:
         """主动找人：越亲近、越主动。冷却决定"多久能主动一次"。"""
         # L3：撒娇（25 分钟冷却，需要较高亲密度）
