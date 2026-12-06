@@ -12,18 +12,18 @@ from .core.memory import Memory
 from .core.mood import Mood
 from .render.animator import Animator
 from .render.photo import PoseRenderer
+from .render.warp import body_squash, head_nod, head_tilt
 
-# 每个姿态的微动作：kind, 幅度(px), 频率(Hz)
-# sway=慢速左右晃 / shake=高频抖 / bounce=弹跳 / lean=前后倾
+# 每个姿态的微动作：区域形变（头/身体），不是整图平移
+# nod=点头 tilt=歪头 squash=缩一下
 MICRO_MOTION = {
-    "idle":      ("sway",   2.0, 0.30),
-    "curious":   ("lean",   1.6, 0.55),
-    "happy":     ("bounce", 2.4, 2.20),
-    "annoyed":   ("shake",  1.2, 2.80),
-    "cuddle":    ("sway",   2.6, 0.65),
-    "sleep":     ("nod",    0.0, 0.00),
-    "sleep_flat":("nod",    0.0, 0.00),
-    "startled":  ("shake",  1.6, 5.00),
+    "curious":   ("tilt",   1.7, 0.45),
+    "happy":     ("nod",    0.8, 2.20),
+    "annoyed":   ("tilt",   1.1, 2.20),
+    "cuddle":    ("tilt",   1.9, 0.50),
+    "sleep":     ("nod",    1.4, 0.22),
+    "sleep_flat":("nod",    0.9, 0.14),
+    "startled":  ("squash", 0.9, 5.00),
 }
 
 
@@ -156,30 +156,28 @@ class Pet:
             breath_amp = 2.6
         phase = ((now % period) / period) if period > 0 else 0.0
         breath = math.sin(2.0 * math.pi * phase)
-        dx = 0.0
-        dy = 0.0
-
-        # 微动作：每个姿态有自己的小动作
-        motion = MICRO_MOTION.get(self._pose)
-        if motion:
-            kind, amp, freq = motion
-            ph = 2.0 * math.pi * freq * now
-            if kind == "sway":
-                dx = amp * math.sin(ph)
-            elif kind == "shake":
-                dx = amp * math.sin(ph)
-                dy = amp * 0.35 * math.cos(ph * 1.7)
-            elif kind == "bounce":
-                dy = -amp * abs(math.sin(ph))
-            elif kind == "lean":
-                dy = amp * 0.5 * math.sin(ph)
-
         blink = self.behavior.blink_progress(now)
 
-        return self.compositor.render(
-            self._pose, dt=dt, breath=breath, dx=dx, dy=dy, blink=blink,
+        img = self.compositor.render(
+            self._pose, dt=dt, breath=breath, dx=0.0, dy=0.0, blink=blink,
             breath_amp=breath_amp,
         )
+        return self._apply_micro(img, now)
+
+    def _apply_micro(self, img, now: float):
+        """微动作 = 局部形变。头动、身体动，但整张图的坐标不动。"""
+        motion = MICRO_MOTION.get(self._pose)
+        if not motion:
+            return img
+        kind, amp, freq = motion
+        val = math.sin(2.0 * math.pi * freq * now) * amp
+        if kind == "nod":
+            return head_nod(img, val)
+        if kind == "tilt":
+            return head_tilt(img, val)
+        if kind == "squash":
+            return body_squash(img, abs(val))
+        return img
 
     # ---- 调试便利 ----
 
