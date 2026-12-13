@@ -29,7 +29,7 @@ class FoodLayer:
         self.sprites: dict[str, FoodSprite] = {}
         if os.path.isdir(food_dir):
             for fn in sorted(os.listdir(food_dir)):
-                if not fn.endswith(".png") or fn == "preview.png":
+                if not fn.endswith(".png") or fn == "preview.png" or fn.endswith("_preview.png"):
                     continue
                 name = fn[:-4]
                 try:
